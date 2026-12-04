@@ -38,7 +38,7 @@ charly udev status       # report GPU devices + rule status
   `params/cue_types_gen.go`, `cmd/serve/main.go`.
 - `charly.yml` — the root project manifest (`discover: candy` + the
   `check-udev-local` R10 witness bed).
-- `.github/workflows/tag-on-merge.yml` — CalVer tag + `CHANGELOG/` on merge.
+- `.github/workflows/tag-on-merge.yml` — the CalVer tag at every merge commit.
 
 ## Related
 
