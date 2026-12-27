@@ -1,6 +1,7 @@
 package udev
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -11,47 +12,44 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/alecthomas/kong"
 	"golang.org/x/sys/unix"
+
+	"github.com/opencharly/sdk"
 )
 
-// command.go is the command:udev leg of this plugin — the externalized `charly udev …` CLI,
-// ported OUT of charly's core (the deleted charly/udev.go + plugin_command_udev.go) so the
-// GPU-detection + udev-rule-writing code no longer links into the core binary. It owns the
-// ENTIRE `charly udev` surface verbatim from the former core command (generate / install /
-// remove / status + every helper).
-//
-// Dispatch contract (charly/provider_command_external.go dispatchExternalCommand): on
-// `charly udev <args…>`, charly RESOLVES this plugin's binary and syscall.Exec's it with the
-// pass-through tokens after the `udev` word, in CLI mode (the go-plugin handshake cookie is
-// stripped, so sdk.Main runs cliMain instead of serving gRPC). The plugin therefore owns real
-// terminal stdio/TTY — the `sudo tee` / `sudo udevadm` shell-outs of `udev install` / `remove`
-// reach the real terminal natively.
+// command.go — the `charly udev` command rows (D-CLI-8). Core reads the command line by the plugin's
+// #UdevSubcommand definition (schema/udev.cue) and hands the parsed arguments by name under
+// #RunInput.config; each row reads its own struct.
 
-// cliMain is the CLI-mode entry point (sdk.Main calls it when charly fork/exec'd this plugin
-// as a command passthrough). It parses the pass-through tokens against UdevCmd and dispatches
-// the selected subcommand via kctx.Run() (each leaf carries its own Run handler). Returns the
-// process exit code.
-func cliMain(args []string) int {
-	var grp UdevCmd
-	parser, err := kong.New(&grp,
-		kong.Name("udev"),
-		kong.Description("charly udev — manage udev rules for GPU device access in containers"),
-	)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "plugin-udev: build kong parser: %v\n", err)
-		return 1
+// udevArgs is the `config` of the `run` row of `subcommand:udev`: the one row that was typed.
+type udevArgs struct {
+	Generate *struct{} `json:"generate"`
+	Install  *struct{} `json:"install"`
+	Remove   *struct{} `json:"remove"`
+	Status   *struct{} `json:"status"`
+}
+
+// runUdev is the `run` row of `subcommand:udev`: it dispatches the one row core selected.
+func runUdev(_ context.Context, c sdk.Command, a udevArgs) error {
+	n := 0
+	for _, set := range []bool{a.Generate != nil, a.Install != nil, a.Remove != nil, a.Status != nil} {
+		if set {
+			n++
+		}
 	}
-	kctx, err := parser.Parse(args)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "plugin-udev: parse `charly udev %v`: %v\n", args, err)
-		return 1
+	if n != 1 {
+		return fmt.Errorf("udev: exactly one subcommand is needed, got %d", n)
 	}
-	if err := kctx.Run(); err != nil {
-		fmt.Fprintf(os.Stderr, "charly udev: %v\n", err)
-		return 1
+	switch {
+	case a.Generate != nil:
+		return generateRules(c)
+	case a.Install != nil:
+		return installRules(c)
+	case a.Remove != nil:
+		return removeRules(c)
+	default:
+		return statusRules(c)
 	}
-	return 0
 }
 
 const udevRuleFile = "/etc/udev/rules.d/99-charly-container-access.rules"
@@ -68,14 +66,6 @@ SUBSYSTEM=="kfd", KERNEL=="kfd", GROUP="render", MODE="0660"
 SUBSYSTEM=="vfio", GROUP="kvm", MODE="0660"
 `
 
-// UdevCmd manages udev rules for GPU device access in containers.
-type UdevCmd struct {
-	Generate UdevGenerateCmd `cmd:"" help:"Print udev rules to stdout"`
-	Install  UdevInstallCmd  `cmd:"" help:"Install udev rules (requires sudo)"`
-	Remove   UdevRemoveCmd   `cmd:"" help:"Remove installed udev rules"`
-	Status   UdevStatusCmd   `cmd:"" help:"Show device access and udev rule status"`
-}
-
 // drmDevice holds info about a /dev/dri/* device.
 type drmDevice struct {
 	Path       string
@@ -87,35 +77,34 @@ type drmDevice struct {
 	Accessible bool
 }
 
-// --- Status ---
+// --- status ---
 
-type UdevStatusCmd struct{}
-
-func (c *UdevStatusCmd) Run() error { //nolint:unparam // error return kept for interface/API stability
+// statusRules reports the GPU devices, the user's groups and the rules file's state.
+func statusRules(c sdk.Command) error {
 	devices := detectGPUDevices()
 	inRender := userInGroup("render")
 	inVideo := userInGroup("video")
 	installed := udevRulesInstalled()
 
-	fmt.Println("GPU Devices:")
+	fmt.Fprintln(c.Stdout, "GPU Devices:")
 	for _, d := range devices {
 		access := "OK"
 		if !d.Accessible {
 			access = "NO ACCESS"
 		}
-		fmt.Printf("  %-22s %-10s %s:%-8s %s  %s\n",
+		fmt.Fprintf(c.Stdout, "  %-22s %-10s %s:%-8s %s  %s\n",
 			d.Path, d.Driver, d.Owner, d.Group, d.Mode, access)
 	}
 
-	fmt.Println("\nUser Groups:")
-	printGroupStatus("  video", inVideo)
-	printGroupStatus("  render", inRender)
+	fmt.Fprintln(c.Stdout, "\nUser Groups:")
+	printGroupStatus(c, "  video", inVideo)
+	printGroupStatus(c, "  render", inRender)
 
-	fmt.Println("\nUdev Rules:")
+	fmt.Fprintln(c.Stdout, "\nUdev Rules:")
 	if installed {
-		fmt.Printf("  %s: installed\n", udevRuleFile)
+		fmt.Fprintf(c.Stdout, "  %s: installed\n", udevRuleFile)
 	} else {
-		fmt.Printf("  %s: not installed\n", udevRuleFile)
+		fmt.Fprintf(c.Stdout, "  %s: not installed\n", udevRuleFile)
 	}
 
 	// Check if everything is OK
@@ -133,13 +122,13 @@ func (c *UdevStatusCmd) Run() error { //nolint:unparam // error return kept for 
 		}
 	}
 
-	fmt.Println()
+	fmt.Fprintln(c.Stdout)
 	if allAccessible && inRender && (!hasAMD || inVideo) {
-		fmt.Println("Status: OK — GPU device access available for containers")
+		fmt.Fprintln(c.Stdout, "Status: OK — GPU device access available for containers")
 	} else {
-		fmt.Println("Fix:")
+		fmt.Fprintln(c.Stdout, "Fix:")
 		if !installed {
-			fmt.Println("  charly udev install                # install udev rules (requires sudo)")
+			fmt.Fprintln(c.Stdout, "  charly udev install                # install udev rules (requires sudo)")
 		}
 		u, _ := user.Current()
 		username := "USER"
@@ -147,40 +136,38 @@ func (c *UdevStatusCmd) Run() error { //nolint:unparam // error return kept for 
 			username = u.Username
 		}
 		if !inRender {
-			fmt.Printf("  sudo usermod -aG render %s   # add user to render group (relogin required)\n", username)
+			fmt.Fprintf(c.Stdout, "  sudo usermod -aG render %s   # add user to render group (relogin required)\n", username)
 		}
 		if hasAMD && !inVideo {
-			fmt.Printf("  sudo usermod -aG video %s    # add user to video group for AMD GPU (relogin required)\n", username)
+			fmt.Fprintf(c.Stdout, "  sudo usermod -aG video %s    # add user to video group for AMD GPU (relogin required)\n", username)
 		}
 	}
 
 	return nil
 }
 
-func printGroupStatus(label string, in bool) {
+func printGroupStatus(c sdk.Command, label string, in bool) {
 	if in {
-		fmt.Printf("%-10s yes\n", label+":")
+		fmt.Fprintf(c.Stdout, "%-10s yes\n", label+":")
 	} else {
-		fmt.Printf("%-10s no\n", label+":")
+		fmt.Fprintf(c.Stdout, "%-10s no\n", label+":")
 	}
 }
 
-// --- Generate ---
+// --- generate ---
 
-type UdevGenerateCmd struct{}
-
-func (c *UdevGenerateCmd) Run() error {
-	fmt.Print(udevRuleContent)
-	return nil
+// generateRules prints the udev rule content to standard output.
+func generateRules(c sdk.Command) error {
+	_, err := fmt.Fprint(c.Stdout, udevRuleContent)
+	return err
 }
 
-// --- Install ---
+// --- install ---
 
-type UdevInstallCmd struct{}
-
-func (c *UdevInstallCmd) Run() error {
+// installRules writes the rule file and reloads udev (requires sudo).
+func installRules(c sdk.Command) error {
 	if udevRulesUpToDate() {
-		fmt.Fprintf(os.Stderr, "Rules already up to date at %s\n", udevRuleFile)
+		fmt.Fprintf(c.Stderr, "Rules already up to date at %s\n", udevRuleFile)
 		return nil
 	}
 
@@ -188,59 +175,58 @@ func (c *UdevInstallCmd) Run() error {
 	cmd := exec.Command("sudo", "tee", udevRuleFile)
 	cmd.Stdin = strings.NewReader(udevRuleContent)
 	cmd.Stdout = nil // suppress tee's stdout echo
-	cmd.Stderr = os.Stderr
+	cmd.Stderr = c.Stderr
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("writing %s: %w (is sudo available?)", udevRuleFile, err)
 	}
-	fmt.Fprintf(os.Stderr, "Wrote %s\n", udevRuleFile)
+	fmt.Fprintf(c.Stderr, "Wrote %s\n", udevRuleFile)
 
 	// Reload udev rules
 	if err := exec.Command("sudo", "udevadm", "control", "--reload-rules").Run(); err != nil {
-		fmt.Fprintf(os.Stderr, "Warning: failed to reload udev rules: %v\n", err)
+		fmt.Fprintf(c.Stderr, "Warning: failed to reload udev rules: %v\n", err)
 	}
 
 	// Trigger DRM and KFD subsystems to apply new rules immediately
 	if err := exec.Command("sudo", "udevadm", "trigger", "--subsystem-match=drm").Run(); err != nil {
-		fmt.Fprintf(os.Stderr, "Warning: failed to trigger udev for DRM: %v\n", err)
+		fmt.Fprintf(c.Stderr, "Warning: failed to trigger udev for DRM: %v\n", err)
 	}
 	if err := exec.Command("sudo", "udevadm", "trigger", "--subsystem-match=kfd").Run(); err != nil {
-		fmt.Fprintf(os.Stderr, "Warning: failed to trigger udev for KFD: %v\n", err)
+		fmt.Fprintf(c.Stderr, "Warning: failed to trigger udev for KFD: %v\n", err)
 	}
 
-	fmt.Fprintf(os.Stderr, "Reloaded udev rules and triggered device re-evaluation\n")
+	fmt.Fprintf(c.Stderr, "Reloaded udev rules and triggered device re-evaluation\n")
 	return nil
 }
 
-// --- Remove ---
+// --- remove ---
 
-type UdevRemoveCmd struct{}
-
-func (c *UdevRemoveCmd) Run() error {
+// removeRules deletes the rule file and reloads udev (requires sudo).
+func removeRules(c sdk.Command) error {
 	if !udevRulesInstalled() {
-		fmt.Fprintf(os.Stderr, "No rules installed at %s\n", udevRuleFile)
+		fmt.Fprintf(c.Stderr, "No rules installed at %s\n", udevRuleFile)
 		return nil
 	}
 
 	if err := exec.Command("sudo", "rm", "-f", udevRuleFile).Run(); err != nil {
 		return fmt.Errorf("removing %s: %w", udevRuleFile, err)
 	}
-	fmt.Fprintf(os.Stderr, "Removed %s\n", udevRuleFile)
+	fmt.Fprintf(c.Stderr, "Removed %s\n", udevRuleFile)
 
 	// Reload and trigger
 	if err := exec.Command("sudo", "udevadm", "control", "--reload-rules").Run(); err != nil {
-		fmt.Fprintf(os.Stderr, "Warning: failed to reload udev rules: %v\n", err)
+		fmt.Fprintf(c.Stderr, "Warning: failed to reload udev rules: %v\n", err)
 	}
 	if err := exec.Command("sudo", "udevadm", "trigger", "--subsystem-match=drm").Run(); err != nil {
-		fmt.Fprintf(os.Stderr, "Warning: failed to trigger udev for DRM: %v\n", err)
+		fmt.Fprintf(c.Stderr, "Warning: failed to trigger udev for DRM: %v\n", err)
 	}
 	if err := exec.Command("sudo", "udevadm", "trigger", "--subsystem-match=kfd").Run(); err != nil {
-		fmt.Fprintf(os.Stderr, "Warning: failed to trigger udev for KFD: %v\n", err)
+		fmt.Fprintf(c.Stderr, "Warning: failed to trigger udev for KFD: %v\n", err)
 	}
-	fmt.Fprintf(os.Stderr, "Reloaded udev rules\n")
+	fmt.Fprintf(c.Stderr, "Reloaded udev rules\n")
 	return nil
 }
 
-// --- Helpers ---
+// --- helpers ---
 
 func detectGPUDevices() []drmDevice {
 	var devices []drmDevice
