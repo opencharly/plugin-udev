@@ -26,7 +26,7 @@ Canonical files:
 ## Build / validate / test
 
 - `go build ./...` at the repo root — compile the plugin module.
-- `go test ./...` at the repo root — the plugin's Go tests (`schema_test.go`, `command_test.go`).
+- `go test ./...` at the repo root — the plugin's Go tests (`schema_test.go`, `command_test.go`, `plugin_test.go`).
 - The merge gate is the **org-wide** `charly/pr-validator` (required check `validate / validate`,
   defined in `opencharly/.github`); this repo has **no** per-repo candy gate.
 

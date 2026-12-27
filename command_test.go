@@ -3,6 +3,10 @@ package udev
 import (
 	"bytes"
 	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -54,5 +58,66 @@ func TestOneRowIsNeeded(t *testing.T) {
 		if err := runUdev(context.Background(), sdk.Command{Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}}, a); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+// TestInstallWritesTheRulesAndReloadsUdev proves the `install` row dispatches to its handler
+// (D-CLI-8): it writes the rule file with `sudo tee` and reloads udev. The command runner is
+// replaced, so `sudo` is not invoked.
+func TestInstallWritesTheRulesAndReloadsUdev(t *testing.T) {
+	ruleFile := filepath.Join(t.TempDir(), "99-charly-container-access.rules")
+	prevFile, prevRun := udevRuleFile, runCommand
+	udevRuleFile = ruleFile
+	var ran [][]string
+	runCommand = func(name string, args ...string) *exec.Cmd {
+		ran = append(ran, append([]string{name}, args...))
+		return exec.Command("true")
+	}
+	t.Cleanup(func() { udevRuleFile, runCommand = prevFile, prevRun })
+
+	var out, errOut bytes.Buffer
+	if err := runUdev(context.Background(), sdk.Command{Stdout: &out, Stderr: &errOut}, udevArgs{Install: &struct{}{}}); err != nil {
+		t.Fatal(err)
+	}
+	want := [][]string{
+		{"sudo", "tee", ruleFile},
+		{"sudo", "udevadm", "control", "--reload-rules"},
+		{"sudo", "udevadm", "trigger", "--subsystem-match=drm"},
+		{"sudo", "udevadm", "trigger", "--subsystem-match=kfd"},
+	}
+	if !reflect.DeepEqual(ran, want) {
+		t.Errorf("install ran %v, want %v", ran, want)
+	}
+}
+
+// TestRemoveDeletesTheRulesAndReloadsUdev proves the `remove` row dispatches to its handler
+// (D-CLI-8): it deletes the rule file with `sudo rm` and reloads udev. The command runner is
+// replaced, so `sudo` is not invoked.
+func TestRemoveDeletesTheRulesAndReloadsUdev(t *testing.T) {
+	ruleFile := filepath.Join(t.TempDir(), "99-charly-container-access.rules")
+	if err := os.WriteFile(ruleFile, []byte(udevRuleContent), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	prevFile, prevRun := udevRuleFile, runCommand
+	udevRuleFile = ruleFile
+	var ran [][]string
+	runCommand = func(name string, args ...string) *exec.Cmd {
+		ran = append(ran, append([]string{name}, args...))
+		return exec.Command("true")
+	}
+	t.Cleanup(func() { udevRuleFile, runCommand = prevFile, prevRun })
+
+	var out, errOut bytes.Buffer
+	if err := runUdev(context.Background(), sdk.Command{Stdout: &out, Stderr: &errOut}, udevArgs{Remove: &struct{}{}}); err != nil {
+		t.Fatal(err)
+	}
+	want := [][]string{
+		{"sudo", "rm", "-f", ruleFile},
+		{"sudo", "udevadm", "control", "--reload-rules"},
+		{"sudo", "udevadm", "trigger", "--subsystem-match=drm"},
+		{"sudo", "udevadm", "trigger", "--subsystem-match=kfd"},
+	}
+	if !reflect.DeepEqual(ran, want) {
+		t.Errorf("remove ran %v, want %v", ran, want)
 	}
 }
