@@ -33,5 +33,10 @@ func TestUdevSubcommandIsACommandTable(t *testing.T) {
 		if !defined.LookupPath(cue.ParsePath(row)).Exists() {
 			t.Errorf("row %q is missing", row)
 		}
+		// The argument of a row is closed (D-PAT-1): it declares no field, so an undeclared one is refused.
+		argument := schema.LookupPath(cue.ParsePath("#UdevSubcommand." + row + ".argument"))
+		if err := argument.Unify(ctx.CompileString(`{bogus: true}`)).Validate(cue.Concrete(true)); err == nil {
+			t.Errorf("the argument of %q accepted an undeclared field: the definition is not closed", row)
+		}
 	}
 }

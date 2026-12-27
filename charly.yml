@@ -1,6 +1,6 @@
 # The plugin-udev repository: the one plugin candy serving the `udev` word (D-PLUG-1).
 #
-# A first-party command plugin whose candy is the repository root's charly.yml (DESIGN §4.1):
+# A first-party command plugin whose candy is the repository root's charly.yml (D-PLUG-1):
 # `module:` names the Go module that serves it, and `provide:` is its manifest (the one word
 # `udev`, D-PROTO-5).
 repo: opencharly/plugin-udev

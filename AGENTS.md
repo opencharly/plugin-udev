@@ -2,7 +2,7 @@
 
 Standalone plugin repo owning the `charly udev` command (`subcommand:udev`). The plugin is the
 Go module `github.com/opencharly/plugin-udev` at the repository root, and the root `charly.yml` is
-its plugin candy: `module:`, `provide:` and the `udev` skill node (DESIGN §4.1).
+its plugin candy: `module:`, `provide:` and the `udev` skill node (D-PLUG-1).
 
 Canonical files:
 
