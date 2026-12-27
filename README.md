@@ -1,24 +1,17 @@
 # plugin-udev
 
-GPU device access for OpenCharly — the externalized `charly udev` command.
+GPU device access for OpenCharly — the `charly udev` command.
 
-The plugin owns the `charly udev …` CLI — the GPU-device udev-rule manager
-(`generate` / `install` / `remove` / `status`). It is a **pure command-only**
-plugin (no gRPC verb), ported out of charly's core so the GPU-detection and
-udev-rule-writing code no longer compiles into the core binary. It is the first
-externalizable-command precedent in the core-externalization program.
-
-charly's loader fetches this repo, host-builds the provider binary, and on
-`charly udev <args…>` `syscall.Exec`s it in CLI mode — or runs the host-installed
-`/usr/lib/charly/plugins` binary on a project-less host. The plugin owns real
-terminal stdio, so `charly udev install` / `remove` shell out to `sudo tee` /
-`sudo udevadm` and reach the real terminal natively.
+The plugin serves the `udev` word of the method table: the udev-rule manager for the host's GPU
+devices (`generate` / `install` / `remove` / `status`). It is a Go module at the repository root,
+`github.com/opencharly/plugin-udev`, and its command definition is `#UdevSubcommand` in
+`schema/udev.cue`.
 
 ## What it provides
 
-| Capability | Surface |
+| Word | Surface |
 |---|---|
-| `command:udev` | the `charly udev` CLI — `generate`, `install`, `remove`, `status` |
+| `subcommand:udev` | the `charly udev` command — `generate`, `install`, `remove`, `status` |
 
 ## How to use it
 
@@ -33,17 +26,8 @@ charly udev status       # report GPU devices + rule status
 
 ## Layout
 
-- `candy/plugin-udev/` — the plugin module: `command.go` (the CLI + rule
-  generation), `provider.go` / `plugin.go`, `schema/udev.cue`,
-  `params/cue_types_gen.go`, `cmd/serve/main.go`.
-- `charly.yml` — the root project manifest (`discover: candy` + the
-  `check-udev-local` R10 witness bed).
-- `.github/workflows/tag-on-merge.yml` — the CalVer tag at every merge commit.
-
-## Related
-
-- Owning skill: `/charly-automation:udev` — the GPU device access rules and
-  `charly udev` commands, projected from this candy's own `skill:` entity; the
-  body is `.agents/skills/udev/SKILL.md`.
-- `/charly-internals:plugin` — the plugin/provider model.
-- [`opencharly/charly`](https://github.com/opencharly/charly) — the charly CLI.
+- `plugin.go` — `NewMeta()` / `NewServer()`, and `Run` through `sdk.ServeCommandTable`.
+- `command.go` — the four rows and the udev rule content.
+- `schema/udev.cue` — `#UdevSubcommand` (D-CLI-8).
+- `cmd/serve/main.go` — the out-of-process entry.
+- `charly.yml` — the plugin candy at the repository root.

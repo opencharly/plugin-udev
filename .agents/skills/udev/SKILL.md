@@ -88,7 +88,7 @@ Idempotent: skips if rules are already up to date.
 
 ## Source
 
-`candy/plugin-udev` (the `command:udev` plugin — the former `charly/udev.go` is DELETED, K-wave 2).
+`plugin-udev` at the repository root: the `subcommand:udev` plugin — `plugin.go`, `command.go` and `schema/udev.cue`. Core reads the command line by `#UdevSubcommand`.
 
 ## When to Use This Skill
 
