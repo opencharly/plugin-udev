@@ -91,25 +91,41 @@ func statusRules(c sdk.Command) error {
 	inVideo := userInGroup("video")
 	installed := udevRulesInstalled()
 
-	fmt.Fprintln(c.Stdout, "GPU Devices:")
+	if _, err := fmt.Fprintln(c.Stdout, "GPU Devices:"); err != nil {
+		return err
+	}
 	for _, d := range devices {
 		access := "OK"
 		if !d.Accessible {
 			access = "NO ACCESS"
 		}
-		fmt.Fprintf(c.Stdout, "  %-22s %-10s %s:%-8s %s  %s\n",
-			d.Path, d.Driver, d.Owner, d.Group, d.Mode, access)
+		if _, err := fmt.Fprintf(c.Stdout, "  %-22s %-10s %s:%-8s %s  %s\n",
+			d.Path, d.Driver, d.Owner, d.Group, d.Mode, access); err != nil {
+			return err
+		}
 	}
 
-	fmt.Fprintln(c.Stdout, "\nUser Groups:")
-	printGroupStatus(c, "  video", inVideo)
-	printGroupStatus(c, "  render", inRender)
+	if _, err := fmt.Fprintln(c.Stdout, "\nUser Groups:"); err != nil {
+		return err
+	}
+	if err := printGroupStatus(c, "  video", inVideo); err != nil {
+		return err
+	}
+	if err := printGroupStatus(c, "  render", inRender); err != nil {
+		return err
+	}
 
-	fmt.Fprintln(c.Stdout, "\nUdev Rules:")
+	if _, err := fmt.Fprintln(c.Stdout, "\nUdev Rules:"); err != nil {
+		return err
+	}
 	if installed {
-		fmt.Fprintf(c.Stdout, "  %s: installed\n", udevRuleFile)
+		if _, err := fmt.Fprintf(c.Stdout, "  %s: installed\n", udevRuleFile); err != nil {
+			return err
+		}
 	} else {
-		fmt.Fprintf(c.Stdout, "  %s: not installed\n", udevRuleFile)
+		if _, err := fmt.Fprintf(c.Stdout, "  %s: not installed\n", udevRuleFile); err != nil {
+			return err
+		}
 	}
 
 	// Check if everything is OK
@@ -127,13 +143,21 @@ func statusRules(c sdk.Command) error {
 		}
 	}
 
-	fmt.Fprintln(c.Stdout)
+	if _, err := fmt.Fprintln(c.Stdout); err != nil {
+		return err
+	}
 	if allAccessible && inRender && (!hasAMD || inVideo) {
-		fmt.Fprintln(c.Stdout, "Status: OK — GPU device access available for containers")
+		if _, err := fmt.Fprintln(c.Stdout, "Status: OK — GPU device access available for containers"); err != nil {
+			return err
+		}
 	} else {
-		fmt.Fprintln(c.Stdout, "Fix:")
+		if _, err := fmt.Fprintln(c.Stdout, "Fix:"); err != nil {
+			return err
+		}
 		if !installed {
-			fmt.Fprintln(c.Stdout, "  charly udev install                # install udev rules (requires sudo)")
+			if _, err := fmt.Fprintln(c.Stdout, "  charly udev install                # install udev rules (requires sudo)"); err != nil {
+				return err
+			}
 		}
 		u, _ := user.Current()
 		username := "USER"
@@ -141,22 +165,27 @@ func statusRules(c sdk.Command) error {
 			username = u.Username
 		}
 		if !inRender {
-			fmt.Fprintf(c.Stdout, "  sudo usermod -aG render %s   # add user to render group (relogin required)\n", username)
+			if _, err := fmt.Fprintf(c.Stdout, "  sudo usermod -aG render %s   # add user to render group (relogin required)\n", username); err != nil {
+				return err
+			}
 		}
 		if hasAMD && !inVideo {
-			fmt.Fprintf(c.Stdout, "  sudo usermod -aG video %s    # add user to video group for AMD GPU (relogin required)\n", username)
+			if _, err := fmt.Fprintf(c.Stdout, "  sudo usermod -aG video %s    # add user to video group for AMD GPU (relogin required)\n", username); err != nil {
+				return err
+			}
 		}
 	}
 
 	return nil
 }
 
-func printGroupStatus(c sdk.Command, label string, in bool) {
+func printGroupStatus(c sdk.Command, label string, in bool) error {
 	if in {
-		fmt.Fprintf(c.Stdout, "%-10s yes\n", label+":")
-	} else {
-		fmt.Fprintf(c.Stdout, "%-10s no\n", label+":")
+		_, err := fmt.Fprintf(c.Stdout, "%-10s yes\n", label+":")
+		return err
 	}
+	_, err := fmt.Fprintf(c.Stdout, "%-10s no\n", label+":")
+	return err
 }
 
 // --- generate ---
@@ -172,7 +201,9 @@ func generateRules(c sdk.Command) error {
 // installRules writes the rule file and reloads udev (requires sudo).
 func installRules(c sdk.Command) error {
 	if udevRulesUpToDate() {
-		fmt.Fprintf(c.Stderr, "Rules already up to date at %s\n", udevRuleFile)
+		if _, err := fmt.Fprintf(c.Stderr, "Rules already up to date at %s\n", udevRuleFile); err != nil {
+			return err
+		}
 		return nil
 	}
 
@@ -184,22 +215,26 @@ func installRules(c sdk.Command) error {
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("writing %s: %w (is sudo available?)", udevRuleFile, err)
 	}
-	fmt.Fprintf(c.Stderr, "Wrote %s\n", udevRuleFile)
+	if _, err := fmt.Fprintf(c.Stderr, "Wrote %s\n", udevRuleFile); err != nil {
+		return err
+	}
 
 	// Reload udev rules
 	if err := runCommand("sudo", "udevadm", "control", "--reload-rules").Run(); err != nil {
-		fmt.Fprintf(c.Stderr, "Warning: failed to reload udev rules: %v\n", err)
+		_, _ = fmt.Fprintf(c.Stderr, "Warning: failed to reload udev rules: %v\n", err)
 	}
 
 	// Trigger DRM and KFD subsystems to apply new rules immediately
 	if err := runCommand("sudo", "udevadm", "trigger", "--subsystem-match=drm").Run(); err != nil {
-		fmt.Fprintf(c.Stderr, "Warning: failed to trigger udev for DRM: %v\n", err)
+		_, _ = fmt.Fprintf(c.Stderr, "Warning: failed to trigger udev for DRM: %v\n", err)
 	}
 	if err := runCommand("sudo", "udevadm", "trigger", "--subsystem-match=kfd").Run(); err != nil {
-		fmt.Fprintf(c.Stderr, "Warning: failed to trigger udev for KFD: %v\n", err)
+		_, _ = fmt.Fprintf(c.Stderr, "Warning: failed to trigger udev for KFD: %v\n", err)
 	}
 
-	fmt.Fprintf(c.Stderr, "Reloaded udev rules and triggered device re-evaluation\n")
+	if _, err := fmt.Fprintf(c.Stderr, "Reloaded udev rules and triggered device re-evaluation\n"); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -208,26 +243,32 @@ func installRules(c sdk.Command) error {
 // removeRules deletes the rule file and reloads udev (requires sudo).
 func removeRules(c sdk.Command) error {
 	if !udevRulesInstalled() {
-		fmt.Fprintf(c.Stderr, "No rules installed at %s\n", udevRuleFile)
+		if _, err := fmt.Fprintf(c.Stderr, "No rules installed at %s\n", udevRuleFile); err != nil {
+			return err
+		}
 		return nil
 	}
 
 	if err := runCommand("sudo", "rm", "-f", udevRuleFile).Run(); err != nil {
 		return fmt.Errorf("removing %s: %w", udevRuleFile, err)
 	}
-	fmt.Fprintf(c.Stderr, "Removed %s\n", udevRuleFile)
+	if _, err := fmt.Fprintf(c.Stderr, "Removed %s\n", udevRuleFile); err != nil {
+		return err
+	}
 
 	// Reload and trigger
 	if err := runCommand("sudo", "udevadm", "control", "--reload-rules").Run(); err != nil {
-		fmt.Fprintf(c.Stderr, "Warning: failed to reload udev rules: %v\n", err)
+		_, _ = fmt.Fprintf(c.Stderr, "Warning: failed to reload udev rules: %v\n", err)
 	}
 	if err := runCommand("sudo", "udevadm", "trigger", "--subsystem-match=drm").Run(); err != nil {
-		fmt.Fprintf(c.Stderr, "Warning: failed to trigger udev for DRM: %v\n", err)
+		_, _ = fmt.Fprintf(c.Stderr, "Warning: failed to trigger udev for DRM: %v\n", err)
 	}
 	if err := runCommand("sudo", "udevadm", "trigger", "--subsystem-match=kfd").Run(); err != nil {
-		fmt.Fprintf(c.Stderr, "Warning: failed to trigger udev for KFD: %v\n", err)
+		_, _ = fmt.Fprintf(c.Stderr, "Warning: failed to trigger udev for KFD: %v\n", err)
 	}
-	fmt.Fprintf(c.Stderr, "Reloaded udev rules\n")
+	if _, err := fmt.Fprintf(c.Stderr, "Reloaded udev rules\n"); err != nil {
+		return err
+	}
 	return nil
 }
 
